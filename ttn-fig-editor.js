@@ -38,6 +38,7 @@
     shapePreset: 'square',
     pendingPts: [],
     selectedItems: [],
+    customPivot: null,
     undoMap: new Map(),
     redoMap: new Map(),
     origNodes: new Map(),
@@ -57,6 +58,13 @@
   };
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const uid = () => 'fe_' + Math.random().toString(36).slice(2, 9);
+  const rotPt = (x, y, cx, cy, rad) => {
+    const c = Math.cos(rad), s = Math.sin(rad);
+    return {
+      x: cx + (x - cx) * c - (y - cy) * s,
+      y: cy + (x - cx) * s + (y - cy) * c
+    };
+  };
 
   function wrapVectorTextElement(tx, rawStr) {
     if (!tx || !tx.parentNode || !rawStr.includes(VEC_MARK)) return tx;
@@ -138,24 +146,24 @@
 
   const panel = hEl('div', [
     'position:fixed !important',
-    'bottom:16px !important',
-    'right:16px !important',
+    'bottom:14px !important',
+    'right:14px !important',
     'left:auto !important',
     'top:auto !important',
-    'width:326px !important',
+    'width:338px !important',
     'max-width:94vw !important',
     'z-index:9999 !important',
     'background:#ffffff !important',
     'border:1px solid #cbd5e1 !important',
     'border-radius:10px !important',
     'box-shadow:0 10px 30px rgba(15,23,42,0.20) !important',
-    'padding:9px 10px !important',
+    'padding:8px 10px !important',
     'display:none !important',
     'flex-direction:column !important',
-    'gap:6px !important',
+    'gap:5px !important',
     'font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif !important',
     'font-size:12px !important',
-    'line-height:1.35 !important',
+    'line-height:1.32 !important',
     'color:#1e293b !important',
     'text-align:left !important',
     'user-select:none !important',
@@ -200,38 +208,60 @@
   head.addEventListener('pointerup', () => { panelDrag = null; });
 
   const guide = hEl('div', 'font-size:11px !important;line-height:1.35 !important;color:#334155 !important;background:#f8fafc !important;border:1px solid #e2e8f0 !important;border-radius:6px !important;padding:5px 7px !important;');
-  const selStatus = hEl('div', 'font-weight:600 !important;color:#475569 !important;margin-top:2px !important;', '• Giữ Ctrl + Click để chọn nhiều điểm, cạnh, vectơ, nhãn cùng lúc');
-  guide.append(
-    hEl('div', 'margin-bottom:2px !important;', '• Chọn/Kéo: kéo lòng hình dời cả hình; kéo đỉnh/đầu mũi tên, cạnh/vectơ, nhãn; click cạnh đổi liền ↔ đứt'),
-    hEl('div', 'margin:0 !important;', '• Kéo khối: kéo bất kì cạnh/điểm nào để di chuyển toàn bộ khối liên thông'),
-    selStatus
-  );
+  const toolHint = hEl('div', 'margin-bottom:2px !important;color:#334155 !important;', '• Chọn/Kéo: kéo đỉnh, cạnh, đỉnh cong, góc ảnh, nút xoay ↻; click cạnh đổi liền ↔ đứt');
+  const selStatus = hEl('div', 'font-weight:600 !important;color:#475569 !important;margin:0 !important;', '• Giữ Ctrl + Click chọn nhiều đối tượng; Ctrl + V dán ảnh trực tiếp');
+  guide.append(toolHint, selStatus);
+
+  function updateToolHint() {
+    const hints = {
+      select: '• Chọn/Kéo: kéo đỉnh, cạnh, đỉnh cong, góc ảnh, nút xoay ↻; click cạnh đổi liền ↔ đứt',
+      comp: '• Kéo khối: kéo bất kì cạnh/điểm nào để di chuyển toàn bộ khối liên thông',
+      rotate: '• Xoay hình: chọn đối tượng (hoặc trống để xoay cả hình) rồi kéo xoay; giữ Shift khóa 15°',
+      seg: '• Vẽ đoạn thẳng: kéo thả hoặc bấm 2 điểm (giữ Shift khóa góc 45°)',
+      vec: '• Vẽ vectơ: kéo thả hoặc bấm 2 điểm để vẽ vectơ liền đầu mũi tên',
+      curve1: '• Cong 1 đoạn: bấm/kéo điểm đầu → điểm cuối → di chuột uốn độ cong & bấm chốt',
+      curvem: '• Cong nhiều đoạn: bấm các điểm uốn liên tiếp; nhấp đúp hoặc nhấn Enter để kết thúc',
+      connect: '• Nối 2 điểm: bấm điểm 1 rồi bấm điểm 2 để nối đoạn thẳng',
+      point: '• Thêm điểm: bấm lên đỉnh, trung điểm, giao điểm hoặc cạnh để thêm điểm',
+      dup: '• Chép cạnh: bấm lên cạnh bất kỳ để nhân bản cạnh song song',
+      right: '• Góc vuông: bấm vào đỉnh góc hoặc bấm 3 điểm A → Đỉnh → C',
+      angle: '• Cung góc: bấm vào đỉnh góc hoặc bấm 3 điểm A → Đỉnh → C',
+      tick: '• Ký hiệu cạnh: bấm lên cạnh để gắn/đổi ký hiệu |, ||, |||, ×, ▸',
+      text: '• Thêm nhãn: bấm vị trí đặt nhãn/vectơ/công thức; bấm đúp chữ cũ để sửa',
+      ink: '• Bút vẽ tay: giữ chuột vẽ nét tự do Scrble Ink',
+      eraser: '• Xóa đối tượng: bấm trực tiếp lên điểm, cạnh, nét cong, ảnh hoặc nhãn để xóa'
+    };
+    toolHint.textContent = hints[state.tool] || hints.select;
+  }
 
   function updateSelectionStatus() {
     const n = state.selectedItems.length;
     if (n === 0) {
-      selStatus.textContent = '• Giữ Ctrl + Click để chọn nhiều điểm, cạnh, vectơ, nhãn cùng lúc';
+      selStatus.textContent = '• Giữ Ctrl + Click chọn nhiều đối tượng; Ctrl + V dán ảnh trực tiếp';
       selStatus.style.setProperty('color', '#475569', 'important');
     } else if (n === 1) {
-      selStatus.textContent = '• Đang chọn 1 đối tượng (Giữ Ctrl + Click để chọn thêm)';
+      selStatus.textContent = '• Đang chọn 1 đối tượng (Kéo nút ↻ để xoay, Ctrl+Click chọn thêm)';
       selStatus.style.setProperty('color', '#1d4ed8', 'important');
     } else {
-      selStatus.textContent = '• Đang chọn ' + n + ' đối tượng (Kéo để dời chung, Del để xóa)';
+      selStatus.textContent = '• Đang chọn ' + n + ' đối tượng (Kéo để dời, nút ↻ để xoay chung, Del xóa)';
       selStatus.style.setProperty('color', '#059669', 'important');
     }
   }
 
   const grid = hEl('div', 'display:grid !important;grid-template-columns:1fr 1fr !important;gap:4px !important;');
-  const BTN_BASE = 'display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:4px !important;padding:4px 6px !important;border-radius:6px !important;border:1px solid #cbd5e1 !important;background:#ffffff !important;color:#1e293b !important;font-family:inherit !important;font-weight:600 !important;font-size:11.5px !important;cursor:pointer !important;white-space:nowrap !important;margin:0 !important;';
-  const BTN_ACTIVE = 'display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:4px !important;padding:4px 6px !important;border-radius:6px !important;border:1px solid #2563eb !important;background:#2563eb !important;color:#ffffff !important;font-family:inherit !important;font-weight:600 !important;font-size:11.5px !important;cursor:pointer !important;white-space:nowrap !important;margin:0 !important;';
+  const BTN_BASE = 'display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:4px !important;padding:4px 5px !important;border-radius:6px !important;border:1px solid #cbd5e1 !important;background:#ffffff !important;color:#1e293b !important;font-family:inherit !important;font-weight:600 !important;font-size:11.5px !important;cursor:pointer !important;white-space:nowrap !important;margin:0 !important;';
+  const BTN_ACTIVE = 'display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:4px !important;padding:4px 5px !important;border-radius:6px !important;border:1px solid #2563eb !important;background:#2563eb !important;color:#ffffff !important;font-family:inherit !important;font-weight:600 !important;font-size:11.5px !important;cursor:pointer !important;white-space:nowrap !important;margin:0 !important;';
   const PILL_BASE = 'padding:3px 6px !important;border-radius:5px !important;border:1px solid #cbd5e1 !important;background:#f8fafc !important;color:#1e293b !important;font-family:inherit !important;font-size:11px !important;font-weight:600 !important;cursor:pointer !important;margin:0 !important;';
   const PILL_ACTIVE = 'padding:3px 6px !important;border-radius:5px !important;border:1px solid #2563eb !important;background:#dbeafe !important;color:#1d4ed8 !important;font-family:inherit !important;font-size:11px !important;font-weight:600 !important;cursor:pointer !important;margin:0 !important;';
 
   const toolDefs = [
-    ['select', '↖ Chọn/Kéo', 'Chọn/kéo đối tượng; giữ Ctrl+Click chọn nhiều đối tượng (V)'],
+    ['select', '↖ Chọn/Kéo', 'Chọn/kéo/xoay đối tượng; giữ Ctrl+Click chọn nhiều đối tượng (V)'],
     ['comp', '✥ Kéo khối', 'Kéo bất kì cạnh/điểm nào để di chuyển toàn bộ khối liên thông (H)'],
+    ['rotate', '↻ Xoay hình', 'Xoay bất kỳ đối tượng nào hoặc cả hình vẽ; giữ Shift khóa 15° (O)'],
     ['seg', '✎ Vẽ đoạn thẳng', 'Kéo thả hoặc bấm 2 điểm để vẽ đoạn thẳng (S)'],
     ['vec', '↗ Vẽ vectơ', 'Kéo thả hoặc bấm 2 điểm để vẽ vectơ liền đầu mũi tên (W)'],
+    ['curve1', '◠ Cong 1 đoạn', 'Bấm 2 đầu mút rồi di chuột chỉnh độ cong 1 nhịp (C)'],
+    ['curvem', '〰 Cong nhiều đoạn', 'Bấm nhiều điểm uốn liên tiếp; nhấp đúp hoặc Enter để xong (M)'],
     ['connect', '+ Nối 2 điểm', 'Bấm điểm 1 rồi bấm điểm 2 để nối đoạn thẳng (N)'],
     ['point', '📍 Thêm điểm', 'Bấm lên đỉnh, trung điểm, giao điểm hoặc cạnh để thêm điểm (P)'],
     ['dup', '📋 Chép cạnh', 'Bấm lên cạnh bất kỳ để nhân bản cạnh song song (D)'],
@@ -240,7 +270,7 @@
     ['tick', '| Ký hiệu cạnh', 'Bấm lên cạnh để gắn/đổi ký hiệu |, ||, |||, ×, ▸ (K)'],
     ['text', 'T Thêm nhãn', 'Bấm vị trí đặt nhãn/vectơ/công thức; bấm đúp chữ cũ để sửa (T)'],
     ['ink', '✒ Bút vẽ tay', 'Vẽ nét tự do Scrble Ink (I)'],
-    ['eraser', '⌫ Xóa đối tượng', 'Bấm trực tiếp lên điểm, cạnh, vectơ hoặc nhãn để xóa (E)']
+    ['eraser', '⌫ Xóa đối tượng', 'Bấm trực tiếp lên điểm, cạnh, nét cong, ảnh hoặc nhãn để xóa (E)']
   ];
   const toolBtns = {};
   toolDefs.forEach(([id, label, tip]) => {
@@ -252,16 +282,38 @@
     grid.appendChild(b);
   });
 
-  const delSelBtn = hEl('button', BTN_BASE, '✖ Xóa đã chọn');
+  const ROW_CSS = 'display:flex !important;align-items:center !important;justify-content:space-between !important;gap:4px !important;flex-wrap:wrap !important;padding-top:4px !important;border-top:1px solid #e2e8f0 !important;';
+
+  // Hàng ảnh & xóa chọn
+  const imgRow = hEl('div', ROW_CSS);
+  const fileInp = hEl('input', 'display:none !important;');
+  fileInp.type = 'file';
+  fileInp.accept = 'image/*';
+  fileInp.addEventListener('change', () => {
+    const file = fileInp.files && fileInp.files[0];
+    if (file) insertImageFromFile(file);
+    fileInp.value = '';
+  });
+
+  const importImgBtn = hEl('button', PILL_ACTIVE, '🖼️ Nhập ảnh');
+  importImgBtn.type = 'button';
+  importImgBtn.title = 'Chọn file ảnh từ máy tính chèn vào hình';
+  importImgBtn.addEventListener('click', () => fileInp.click());
+
+  const pasteImgBtn = hEl('button', PILL_BASE, '📋 Dán ảnh');
+  pasteImgBtn.type = 'button';
+  pasteImgBtn.title = 'Dán ảnh từ bộ nhớ tạm (Ctrl + V)';
+  pasteImgBtn.addEventListener('click', pasteImageFromClipboard);
+
+  const delSelBtn = hEl('button', PILL_BASE, '✖ Xóa chọn');
   delSelBtn.type = 'button';
   delSelBtn.title = 'Xóa tất cả đối tượng đang chọn (Delete)';
   delSelBtn.addEventListener('click', deleteSelectedItems);
-  grid.appendChild(delSelBtn);
+  imgRow.append(fileInp, importImgBtn, pasteImgBtn, delSelBtn);
 
-  const ROW_CSS = 'display:flex !important;align-items:center !important;justify-content:space-between !important;gap:4px !important;flex-wrap:wrap !important;padding-top:4px !important;border-top:1px solid #e2e8f0 !important;';
-
+  // Hàng hình mẫu
   const shapeRow = hEl('div', ROW_CSS);
-  const shapeLbl = hEl('span', 'font-size:11px !important;font-weight:700 !important;color:#334155 !important;', '📐 Vẽ hình:');
+  const shapeLbl = hEl('span', 'font-size:11px !important;font-weight:700 !important;color:#334155 !important;', '📐 Hình:');
   const shapeSel = hEl('select', 'padding:3px 5px !important;border-radius:5px !important;border:1px solid #cbd5e1 !important;background:#ffffff !important;color:#1e293b !important;font-family:inherit !important;font-size:11px !important;font-weight:600 !important;cursor:pointer !important;');
   [
     ['square', 'Hình vuông'],
@@ -282,16 +334,17 @@
   insertShapeBtn.title = 'Chèn hình mẫu vào hình đang chọn';
   insertShapeBtn.addEventListener('click', () => insertPresetShape());
 
-  const dashBtn = hEl('button', PILL_BASE, 'Nét vẽ: Liền');
+  const dashBtn = hEl('button', PILL_BASE, 'Nét: Liền');
   dashBtn.type = 'button';
   dashBtn.addEventListener('click', () => {
     state.dash = !state.dash;
-    dashBtn.textContent = state.dash ? 'Nét vẽ: Đứt' : 'Nét vẽ: Liền';
+    dashBtn.textContent = state.dash ? 'Nét: Đứt' : 'Nét: Liền';
     dashBtn.style.cssText = state.dash ? PILL_ACTIVE : PILL_BASE;
     applyStyleToSelected();
   });
   shapeRow.append(shapeLbl, shapeSel, insertShapeBtn, dashBtn);
 
+  // Hàng kiểu nét & màu
   const styleRow = hEl('div', ROW_CSS);
   const arrowBtn = hEl('button', PILL_BASE, 'Mũi tên: Tắt');
   arrowBtn.type = 'button';
@@ -325,6 +378,7 @@
   });
   styleRow.append(arrowBtn, subOptBtn, ...swatches);
 
+  // Hàng tiện ích
   const utilRow = hEl('div', ROW_CSS);
   const zoomOutBtn = hEl('button', PILL_BASE, '🔍-');
   const zoomLbl = hEl('span', 'font-size:11px !important;font-weight:700 !important;min-width:34px !important;text-align:center !important;color:#0f172a !important;', '100%');
@@ -345,7 +399,7 @@
   });
 
   utilRow.append(zoomOutBtn, zoomLbl, zoomInBtn, undoBtn, resetBtn, saveBtn);
-  panel.append(head, guide, grid, shapeRow, styleRow, utilRow);
+  panel.append(head, guide, grid, imgRow, shapeRow, styleRow, utilRow);
   document.body.appendChild(panel);
 
   function updateSubOptLabel() {
@@ -360,15 +414,26 @@
   }
 
   function setTool(t) {
+    if (state.tool === 'curvem' && state.pendingPts.length >= 2 && t !== 'curvem') {
+      const box = getActiveBox();
+      if (box) {
+        pushHistory(box);
+        createMultiCurveObj(box, state.pendingPts, false);
+      }
+    }
     state.tool = t;
     state.pendingPts = [];
-    if (t !== 'select') state.selectedItems = [];
+    state.customPivot = null;
+    if (t !== 'select' && t !== 'rotate') state.selectedItems = [];
     Object.keys(toolBtns).forEach(k => {
       toolBtns[k].style.cssText = k === t ? BTN_ACTIVE : BTN_BASE;
     });
     updateSubOptLabel();
+    updateToolHint();
     updateSelectionStatus();
     clearOverlays();
+    const box = getActiveBox();
+    if (box && (t === 'select' || t === 'rotate')) renderSelectedHighlights(box);
   }
 
   function cloneCleanChildren(svg) {
@@ -450,6 +515,7 @@
     svg.replaceChildren(...nodes.map(n => n.cloneNode(true)));
     ensureFigureSVG(box);
     state.selectedItems = [];
+    state.customPivot = null;
     updateSelectionStatus();
     clearOverlays();
   }
@@ -524,11 +590,265 @@
     return m;
   }
 
+  // ===== HỖ TRỢ NÉT CONG 1 ĐOẠN & NHIỀU ĐOẠN =====
+  function buildSingleCurvePath(p0, pApex, p2) {
+    const cx = 2 * pApex.x - 0.5 * (p0.x + p2.x);
+    const cy = 2 * pApex.y - 0.5 * (p0.y + p2.y);
+    return {
+      d: 'M ' + p0.x.toFixed(2) + ' ' + p0.y.toFixed(2) +
+         ' Q ' + cx.toFixed(2) + ' ' + cy.toFixed(2) + ' ' + p2.x.toFixed(2) + ' ' + p2.y.toFixed(2),
+      tangentFrom: { x: cx, y: cy },
+      tangentTo: p2
+    };
+  }
+
+  function buildMultiCurvePath(pts, closed) {
+    if (!pts || pts.length < 2) return { d: '', tangentFrom: { x: 0, y: 0 }, tangentTo: { x: 0, y: 0 } };
+    if (pts.length === 2) {
+      return {
+        d: 'M ' + pts[0].x.toFixed(2) + ' ' + pts[0].y.toFixed(2) + ' L ' + pts[1].x.toFixed(2) + ' ' + pts[1].y.toFixed(2),
+        tangentFrom: pts[0],
+        tangentTo: pts[1]
+      };
+    }
+    const n = pts.length;
+    const segCount = closed ? n : n - 1;
+    let d = 'M ' + pts[0].x.toFixed(2) + ' ' + pts[0].y.toFixed(2);
+    let lastC2 = pts[n - 2], lastP = pts[n - 1];
+    for (let i = 0; i < segCount; i++) {
+      const p0 = closed ? pts[(i - 1 + n) % n] : pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % n];
+      const p3 = closed ? pts[(i + 2) % n] : pts[Math.min(n - 1, i + 2)];
+      const c1x = p1.x + (p2.x - p0.x) / 6;
+      const c1y = p1.y + (p2.y - p0.y) / 6;
+      const c2x = p2.x - (p3.x - p1.x) / 6;
+      const c2y = p2.y - (p3.y - p1.y) / 6;
+      d += ' C ' + c1x.toFixed(2) + ' ' + c1y.toFixed(2) + ', ' +
+                 c2x.toFixed(2) + ' ' + c2y.toFixed(2) + ', ' +
+                 p2.x.toFixed(2) + ' ' + p2.y.toFixed(2);
+      lastC2 = { x: c2x, y: c2y };
+      lastP = p2;
+    }
+    return { d, tangentFrom: lastC2, tangentTo: lastP };
+  }
+
+  function syncCurveGroup(g) {
+    if (!g) return;
+    const kind = g.dataset.curveKind || 'curve1';
+    const closed = g.dataset.closed === '1';
+    let pts = [];
+    try { pts = JSON.parse(g.dataset.curvePts || '[]'); } catch (_) {}
+    if (pts.length < 2) return;
+    const info = (kind === 'curve1' && pts.length === 3)
+      ? buildSingleCurvePath(pts[0], pts[1], pts[2])
+      : buildMultiCurvePath(pts, closed);
+    const pa = g.querySelector('path[data-fe-curve]');
+    if (pa) pa.setAttribute('d', info.d);
+    const ah = g.querySelector('polygon[data-fe-arrowhead]');
+    if (ah) {
+      const from = dist(info.tangentFrom, info.tangentTo) > 0.5 ? info.tangentFrom : pts[pts.length - 2];
+      ah.setAttribute('points', computeArrowPoints(from, info.tangentTo, 'end', 10, 0.38));
+    }
+  }
+
+  function createSingleCurveObj(box, p0, pApex, p2) {
+    const { layer } = ensureFigureSVG(box);
+    const pts = [{ x: p0.x, y: p0.y }, { x: pApex.x, y: pApex.y }, { x: p2.x, y: p2.y }];
+    const g = svgEl('g', {
+      id: uid(),
+      'data-fe-type': 'curve',
+      'data-curve-kind': 'curve1',
+      'data-curve-pts': JSON.stringify(pts)
+    });
+    const pa = svgEl('path', {
+      d: '',
+      fill: 'none',
+      stroke: state.color,
+      'stroke-width': state.width,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'data-fe-curve': '1'
+    });
+    if (state.dash) pa.setAttribute('stroke-dasharray', '5,4');
+    g.appendChild(pa);
+    if (state.arrow) {
+      g.appendChild(svgEl('polygon', { points: '0,0 0,0 0,0', fill: state.color, 'data-fe-arrowhead': 'end' }));
+    }
+    layer.appendChild(g);
+    syncCurveGroup(g);
+    return g;
+  }
+
+  function createMultiCurveObj(box, pts, closed) {
+    const { layer } = ensureFigureSVG(box);
+    const cleanPts = pts.map(p => ({ x: p.x, y: p.y }));
+    const g = svgEl('g', {
+      id: uid(),
+      'data-fe-type': 'curve',
+      'data-curve-kind': 'curvem',
+      'data-closed': closed ? '1' : '0',
+      'data-curve-pts': JSON.stringify(cleanPts)
+    });
+    const pa = svgEl('path', {
+      d: '',
+      fill: 'none',
+      stroke: state.color,
+      'stroke-width': state.width,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'data-fe-curve': '1'
+    });
+    if (state.dash) pa.setAttribute('stroke-dasharray', '5,4');
+    g.appendChild(pa);
+    if (state.arrow && !closed) {
+      g.appendChild(svgEl('polygon', { points: '0,0 0,0 0,0', fill: state.color, 'data-fe-arrowhead': 'end' }));
+    }
+    layer.appendChild(g);
+    syncCurveGroup(g);
+    return g;
+  }
+
+  // ===== HỖ TRỢ NHẬP & DÁN ẢNH =====
+  function insertImageDataURL(dataUrl) {
+    const box = getActiveBox();
+    if (!box) return;
+    const { svg, layer } = ensureFigureSVG(box);
+    const vb = svg.viewBox.baseVal;
+    const vbW = (vb && vb.width) ? vb.width : 420;
+    const vbH = (vb && vb.height) ? vb.height : 260;
+
+    const img = new Image();
+    img.onload = () => {
+      const natW = img.naturalWidth || 160;
+      const natH = img.naturalHeight || 120;
+      const maxW = vbW * 0.48;
+      const maxH = vbH * 0.58;
+      const scale = Math.min(maxW / natW, maxH / natH, 1.5);
+      const w = Math.max(28, natW * scale);
+      const h = Math.max(24, natH * scale);
+      const x = (vbW - w) * 0.5;
+      const y = (vbH - h) * 0.5;
+
+      pushHistory(box);
+      const g = svgEl('g', {
+        id: uid(),
+        'data-fe-type': 'image',
+        'data-x': x.toFixed(2),
+        'data-y': y.toFixed(2),
+        'data-w': w.toFixed(2),
+        'data-h': h.toFixed(2),
+        'data-rot': '0'
+      });
+      const svgImg = svgEl('image', {
+        href: dataUrl,
+        x: x.toFixed(2),
+        y: y.toFixed(2),
+        width: w.toFixed(2),
+        height: h.toFixed(2),
+        preserveAspectRatio: 'none'
+      });
+      svgImg.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', dataUrl);
+      g.appendChild(svgImg);
+      layer.appendChild(g);
+
+      setTool('select');
+      state.selectedItems = [{ kind: 'image', imgEl: g, pt: { x: x + w / 2, y: y + h / 2 } }];
+      updateSelectionStatus();
+      renderSelectedHighlights(box);
+    };
+    img.src = dataUrl;
+  }
+
+  function insertImageFromFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') insertImageDataURL(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function pasteImageFromClipboard() {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find(t => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            insertImageFromFile(new File([blob], 'paste.png', { type: imgType }));
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+    selStatus.textContent = '• Hãy nhấn tổ hợp phím Ctrl + V để dán ảnh từ bộ nhớ tạm';
+    selStatus.style.setProperty('color', '#d97706', 'important');
+  }
+
+  document.addEventListener('paste', e => {
+    if (!state.editing) return;
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          e.preventDefault();
+          insertImageFromFile(file);
+          return;
+        }
+      }
+    }
+  });
+
+  function syncImageGroup(g) {
+    if (!g) return;
+    const x = parseFloat(g.dataset.x) || 0;
+    const y = parseFloat(g.dataset.y) || 0;
+    const w = parseFloat(g.dataset.w) || 60;
+    const h = parseFloat(g.dataset.h) || 60;
+    const rot = parseFloat(g.dataset.rot) || 0;
+    const cx = x + w * 0.5, cy = y + h * 0.5;
+    const im = g.querySelector('image');
+    if (im) {
+      im.setAttribute('x', x.toFixed(2));
+      im.setAttribute('y', y.toFixed(2));
+      im.setAttribute('width', w.toFixed(2));
+      im.setAttribute('height', h.toFixed(2));
+      if (Math.abs(rot) > 0.05) {
+        im.setAttribute('transform', 'rotate(' + rot.toFixed(2) + ' ' + cx.toFixed(2) + ' ' + cy.toFixed(2) + ')');
+      } else {
+        im.removeAttribute('transform');
+      }
+    }
+  }
+
+  function getImageCorners(g) {
+    const x = parseFloat(g.dataset.x) || 0;
+    const y = parseFloat(g.dataset.y) || 0;
+    const w = parseFloat(g.dataset.w) || 60;
+    const h = parseFloat(g.dataset.h) || 60;
+    const rot = (parseFloat(g.dataset.rot) || 0) * Math.PI / 180;
+    const cx = x + w * 0.5, cy = y + h * 0.5;
+    return [
+      rotPt(x, y, cx, cy, rot),
+      rotPt(x + w, y, cx, cy, rot),
+      rotPt(x + w, y + h, cx, cy, rot),
+      rotPt(x, y + h, cx, cy, rot)
+    ];
+  }
+
+  // ===== TRÍCH XUẤT HÌNH HỌC =====
   function extractGeometry(box) {
     const { svg } = ensureFigureSVG(box);
     const vertices = [];
     const segments = [];
     const texts = [];
+    const curves = [];
+    const images = [];
     const smallPolys = [];
 
     const addAndGetVertex = (x, y, el, endKey, extra) => {
@@ -541,6 +861,28 @@
       if (el) v.refs.push(Object.assign({ el, endKey }, extra || {}));
       return v;
     };
+
+    svg.querySelectorAll('g[data-fe-type="curve"]').forEach(gc => {
+      if (gc.closest('.ttn-fe-ui-only')) return;
+      let pts = [];
+      try { pts = JSON.parse(gc.dataset.curvePts || '[]'); } catch (_) {}
+      const pa = gc.querySelector('path[data-fe-curve]');
+      if (pts.length >= 2 && pa) {
+        curves.push({ el: gc, pathEl: pa, pts, kind: gc.dataset.curveKind || 'curve1' });
+      }
+    });
+
+    svg.querySelectorAll('g[data-fe-type="image"]').forEach(gi => {
+      if (gi.closest('.ttn-fe-ui-only')) return;
+      images.push({
+        el: gi,
+        x: parseFloat(gi.dataset.x) || 0,
+        y: parseFloat(gi.dataset.y) || 0,
+        w: parseFloat(gi.dataset.w) || 60,
+        h: parseFloat(gi.dataset.h) || 60,
+        rot: parseFloat(gi.dataset.rot) || 0
+      });
+    });
 
     svg.querySelectorAll('line').forEach(ln => {
       if (ln.closest('.ttn-fe-ui-only') || ln.dataset.feTick) return;
@@ -557,7 +899,7 @@
     });
 
     svg.querySelectorAll('path').forEach(pa => {
-      if (pa.closest('.ttn-fe-ui-only') || pa.dataset.feInk || pa.dataset.feSymbol || pa.dataset.feVecArrow) return;
+      if (pa.closest('.ttn-fe-ui-only') || pa.dataset.feInk || pa.dataset.feSymbol || pa.dataset.feVecArrow || pa.dataset.feCurve) return;
       const d = (pa.getAttribute('d') || '').trim();
       if (!d || /[CQSTA]/i.test(d)) return;
       const tokens = d.match(/[MLHVZ]|[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/gi);
@@ -732,7 +1074,7 @@
         if (p && !vertices.some(v => dist(v, p) < 3.5)) intersections.push(p);
       }
     }
-    return { vertices, segments, midpoints, intersections, texts };
+    return { vertices, segments, midpoints, intersections, texts, curves, images };
   }
 
   function segIntersect(a, b, c, d) {
@@ -754,11 +1096,62 @@
     return { x: a.x + t * dx, y: a.y + t * dy, t };
   }
 
+  function hitTestCurvePath(pa, rawPt, thresh) {
+    try {
+      const len = pa.getTotalLength();
+      if (!len || !Number.isFinite(len)) return null;
+      const steps = Math.max(18, Math.min(90, Math.ceil(len / 5)));
+      let best = null, bestD = thresh;
+      for (let i = 0; i <= steps; i++) {
+        const pt = pa.getPointAtLength((len * i) / steps);
+        const d = Math.hypot(rawPt.x - pt.x, rawPt.y - pt.y);
+        if (d < bestD) { bestD = d; best = { x: pt.x, y: pt.y }; }
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function hitTestPrecise(box, rawPt, allowMidInter, targetEl) {
     const { svg } = ensureFigureSVG(box);
     const scale = getPxToSvgRatio(svg);
     const geom = extractGeometry(box);
 
+    // 0. Kiểm tra tay nắm của đối tượng đang chọn (đỉnh cong, góc ảnh, nút xoay, tâm xoay)
+    if (state.tool === 'select' || state.tool === 'rotate') {
+      const uiInfo = computeSelectionBoxAndHandles(box);
+      if (uiInfo) {
+        if (state.tool === 'rotate' && dist(rawPt, uiInfo.pivot) <= 7.5 * scale) {
+          return { kind: 'rotPivot', pt: uiInfo.pivot };
+        }
+        if (dist(rawPt, uiInfo.rotKnob) <= 7.5 * scale) {
+          return { kind: 'rotKnob', pt: uiInfo.rotKnob, pivot: uiInfo.pivot };
+        }
+      }
+      if (state.tool === 'select') {
+        for (const it of state.selectedItems) {
+          if (it.kind === 'curve' && it.curveEl) {
+            let pts = [];
+            try { pts = JSON.parse(it.curveEl.dataset.curvePts || '[]'); } catch (_) {}
+            for (let k = 0; k < pts.length; k++) {
+              if (dist(rawPt, pts[k]) <= 6.5 * scale) {
+                return { kind: 'curveHandle', curveEl: it.curveEl, handleIdx: k, pt: pts[k] };
+              }
+            }
+          } else if (it.kind === 'image' && it.imgEl) {
+            const corners = getImageCorners(it.imgEl);
+            for (let k = 0; k < 4; k++) {
+              if (dist(rawPt, corners[k]) <= 6.5 * scale) {
+                return { kind: 'imgCorner', imgEl: it.imgEl, cornerIdx: k, pt: corners[k] };
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1. Đầu mũi tên vectơ
     for (const s of geom.segments) {
       if (s.arrowHead && s.arrowHead.el) {
         try {
@@ -772,6 +1165,7 @@
       }
     }
 
+    // 2. Đỉnh / điểm
     let bestV = null, bestVD = Infinity;
     geom.vertices.forEach(v => {
       let minSeg = 40;
@@ -797,6 +1191,7 @@
       }
     }
 
+    // 3. Đoạn thẳng
     let bestS = null, bestSD = 5.5 * scale, bestProj = null;
     geom.segments.forEach(s => {
       const pr = projectToSeg(rawPt, s.a, s.b);
@@ -812,6 +1207,14 @@
     });
     if (bestS) return { kind: 'seg', pt: { x: bestProj.x, y: bestProj.y }, seg: bestS };
 
+    // 4. Nét cong 1 đoạn / nhiều đoạn
+    for (let i = geom.curves.length - 1; i >= 0; i--) {
+      const c = geom.curves[i];
+      const hitPt = hitTestCurvePath(c.pathEl, rawPt, 6 * scale);
+      if (hitPt) return { kind: 'curve', curveEl: c.el, pt: hitPt };
+    }
+
+    // 5. Nhãn chữ / vectơ
     for (const t of geom.texts) {
       try {
         const bb = t.el.getBBox();
@@ -821,9 +1224,20 @@
       } catch (_) {}
     }
 
+    // 6. Ký hiệu / nét vẽ tay
     if (targetEl) {
       const grp = targetEl.closest('g[data-fe-type="symbol"], g[data-fe-type="circle"], g[data-fe-type="ink"]');
       if (grp) return { kind: 'group', pt: rawPt, groupEl: grp };
+    }
+
+    // 7. Ảnh đã import / dán
+    for (let i = geom.images.length - 1; i >= 0; i--) {
+      const im = geom.images[i];
+      const cx = im.x + im.w * 0.5, cy = im.y + im.h * 0.5;
+      const loc = rotPt(rawPt.x, rawPt.y, cx, cy, -(im.rot * Math.PI) / 180);
+      if (loc.x >= im.x && loc.x <= im.x + im.w && loc.y >= im.y && loc.y <= im.y + im.h) {
+        return { kind: 'image', imgEl: im.el, pt: rawPt };
+      }
     }
 
     return { kind: 'free', pt: rawPt };
@@ -833,6 +1247,8 @@
     if (!a || !b || a.kind !== b.kind) return false;
     if (a.kind === 'vertex') return a.vRef === b.vRef || dist(a.pt, b.pt) < 2;
     if (a.kind === 'seg') return a.seg === b.seg || a.seg.el === b.seg.el;
+    if (a.kind === 'curve') return a.curveEl === b.curveEl;
+    if (a.kind === 'image') return a.imgEl === b.imgEl;
     if (a.kind === 'text') return a.textEl === b.textEl;
     if (a.kind === 'group') return a.groupEl === b.groupEl;
     return false;
@@ -863,10 +1279,68 @@
     return { x: pt.x, y: pt.y, snapped: false };
   }
 
+  function computeSelectionBoxAndHandles(box) {
+    if (!state.selectedItems.length) return null;
+    const { svg } = ensureFigureSVG(box);
+    const scale = getPxToSvgRatio(svg);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const expand = (x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    };
+
+    state.selectedItems.forEach(hit => {
+      if (!hit || hit.kind === 'free') return;
+      if (hit.kind === 'vertex' || hit.kind === 'mid' || hit.kind === 'inter') {
+        const p = hit.vRef || hit.pt;
+        expand(p.x - 4, p.y - 4);
+        expand(p.x + 4, p.y + 4);
+      } else if (hit.kind === 'seg' && hit.seg) {
+        expand(hit.seg.a.x, hit.seg.a.y);
+        expand(hit.seg.b.x, hit.seg.b.y);
+      } else if (hit.kind === 'curve' && hit.curveEl) {
+        try {
+          const bb = hit.curveEl.getBBox();
+          expand(bb.x, bb.y);
+          expand(bb.x + bb.width, bb.y + bb.height);
+        } catch (_) {}
+      } else if (hit.kind === 'image' && hit.imgEl) {
+        getImageCorners(hit.imgEl).forEach(c => expand(c.x, c.y));
+      } else if ((hit.kind === 'text' && hit.textEl) || (hit.kind === 'group' && hit.groupEl)) {
+        const target = hit.textEl || hit.groupEl;
+        try {
+          const bb = target.getBBox();
+          expand(bb.x, bb.y);
+          expand(bb.x + bb.width, bb.y + bb.height);
+        } catch (_) {}
+      }
+    });
+
+    if (!Number.isFinite(minX)) return null;
+    const pad = 4 * scale;
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    const pivot = state.customPivot || { x: (minX + maxX) * 0.5, y: (minY + maxY) * 0.5 };
+    const rotKnob = { x: (minX + maxX) * 0.5, y: minY - 18 * scale };
+    return { minX, minY, maxX, maxY, pivot, rotKnob, scale };
+  }
+
   function renderSelectedHighlights(box) {
     const { uiLayer } = ensureFigureSVG(box);
     uiLayer.querySelectorAll('.ttn-fe-hl').forEach(n => n.remove());
-    if (!state.selectedItems.length) return;
+    if (!state.selectedItems.length) {
+      if (state.tool === 'rotate') {
+        const { svg } = ensureFigureSVG(box);
+        const vb = svg.viewBox.baseVal;
+        const cx = (vb && vb.width ? vb.width : 400) * 0.5;
+        const cy = (vb && vb.height ? vb.height : 250) * 0.5;
+        const pv = state.customPivot || { x: cx, y: cy };
+        uiLayer.appendChild(svgEl('circle', { class: 'ttn-fe-hl', cx: pv.x, cy: pv.y, r: 5, fill: '#f59e0b', stroke: '#ffffff', 'stroke-width': 1.5 }));
+      }
+      return;
+    }
 
     const strokeCol = '#2563eb';
     state.selectedItems.forEach(hit => {
@@ -883,6 +1357,40 @@
           class: 'ttn-fe-hl', x1: hit.seg.a.x, y1: hit.seg.a.y, x2: hit.seg.b.x, y2: hit.seg.b.y,
           stroke: strokeCol, 'stroke-width': 3.4, 'stroke-opacity': 0.55, 'stroke-linecap': 'round'
         }));
+      } else if (hit.kind === 'curve' && hit.curveEl) {
+        const pa = hit.curveEl.querySelector('path[data-fe-curve]');
+        if (pa) {
+          uiLayer.appendChild(svgEl('path', {
+            class: 'ttn-fe-hl', d: pa.getAttribute('d') || '',
+            fill: 'none', stroke: strokeCol, 'stroke-width': 3.6, 'stroke-opacity': 0.45, 'stroke-linecap': 'round'
+          }));
+        }
+        if (state.tool === 'select') {
+          let pts = [];
+          try { pts = JSON.parse(hit.curveEl.dataset.curvePts || '[]'); } catch (_) {}
+          pts.forEach((p, idx) => {
+            const isApex = hit.curveEl.dataset.curveKind === 'curve1' && idx === 1;
+            uiLayer.appendChild(svgEl('circle', {
+              class: 'ttn-fe-hl', cx: p.x, cy: p.y, r: 4.5,
+              fill: isApex ? '#f59e0b' : '#ffffff', stroke: isApex ? '#b45309' : strokeCol, 'stroke-width': 1.8
+            }));
+          });
+        }
+      } else if (hit.kind === 'image' && hit.imgEl) {
+        const corners = getImageCorners(hit.imgEl);
+        const ptsStr = corners.map(c => c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' ');
+        uiLayer.appendChild(svgEl('polygon', {
+          class: 'ttn-fe-hl', points: ptsStr,
+          fill: 'none', stroke: strokeCol, 'stroke-width': 1.4, 'stroke-dasharray': '3,2'
+        }));
+        if (state.tool === 'select') {
+          corners.forEach(c => {
+            uiLayer.appendChild(svgEl('rect', {
+              class: 'ttn-fe-hl', x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7,
+              fill: '#ffffff', stroke: strokeCol, 'stroke-width': 1.6, rx: 1
+            }));
+          });
+        }
       } else if ((hit.kind === 'text' && hit.textEl) || (hit.kind === 'group' && hit.groupEl)) {
         const target = hit.textEl || hit.groupEl;
         try {
@@ -894,6 +1402,37 @@
         } catch (_) {}
       }
     });
+
+    // Khung bao + nút xoay ↻
+    const boxInfo = computeSelectionBoxAndHandles(box);
+    if (boxInfo && (state.tool === 'select' || state.tool === 'rotate')) {
+      const topMidX = (boxInfo.minX + boxInfo.maxX) * 0.5;
+      if (state.selectedItems.length > 1 || state.tool === 'rotate') {
+        uiLayer.appendChild(svgEl('rect', {
+          class: 'ttn-fe-hl',
+          x: boxInfo.minX, y: boxInfo.minY,
+          width: boxInfo.maxX - boxInfo.minX, height: boxInfo.maxY - boxInfo.minY,
+          fill: 'none', stroke: '#60a5fa', 'stroke-width': 1.1, 'stroke-dasharray': '3,3'
+        }));
+      }
+      uiLayer.appendChild(svgEl('line', {
+        class: 'ttn-fe-hl',
+        x1: topMidX, y1: boxInfo.minY, x2: boxInfo.rotKnob.x, y2: boxInfo.rotKnob.y,
+        stroke: '#2563eb', 'stroke-width': 1.3
+      }));
+      uiLayer.appendChild(svgEl('circle', {
+        class: 'ttn-fe-hl',
+        cx: boxInfo.rotKnob.x, cy: boxInfo.rotKnob.y, r: 5.5,
+        fill: '#2563eb', stroke: '#ffffff', 'stroke-width': 1.5
+      }));
+      if (state.tool === 'rotate') {
+        uiLayer.appendChild(svgEl('circle', {
+          class: 'ttn-fe-hl',
+          cx: boxInfo.pivot.x, cy: boxInfo.pivot.y, r: 4.5,
+          fill: '#f59e0b', stroke: '#ffffff', 'stroke-width': 1.5
+        }));
+      }
+    }
   }
 
   function clearOverlays() {
@@ -1222,6 +1761,15 @@
         if (sel.seg.arrowHead && sel.seg.arrowHead.el) {
           sel.seg.arrowHead.el.setAttribute('fill', state.color);
         }
+      } else if (sel.kind === 'curve' && sel.curveEl) {
+        const pa = sel.curveEl.querySelector('path[data-fe-curve]');
+        if (pa) {
+          pa.setAttribute('stroke', state.color);
+          if (state.dash) pa.setAttribute('stroke-dasharray', '5,4');
+          else pa.removeAttribute('stroke-dasharray');
+        }
+        const ah = sel.curveEl.querySelector('polygon[data-fe-arrowhead]');
+        if (ah) ah.setAttribute('fill', state.color);
       } else if (sel.kind === 'text' && sel.textEl) {
         if (sel.textEl.tagName.toLowerCase() === 'text') {
           sel.textEl.setAttribute('fill', state.color);
@@ -1259,11 +1807,35 @@
           sel.seg.arrowHead.el.remove();
           sel.seg.arrowHead = null;
         }
+      } else if (sel.kind === 'curve' && sel.curveEl) {
+        const existingAh = sel.curveEl.querySelector('polygon[data-fe-arrowhead]');
+        if (state.arrow && !existingAh) {
+          const pa = sel.curveEl.querySelector('path[data-fe-curve]');
+          const col = (pa && pa.getAttribute('stroke')) || state.color;
+          sel.curveEl.appendChild(svgEl('polygon', { points: '0,0 0,0 0,0', fill: col, 'data-fe-arrowhead': 'end' }));
+          syncCurveGroup(sel.curveEl);
+        } else if (!state.arrow && existingAh) {
+          existingAh.remove();
+        }
       }
     });
   }
 
   function translateElement(el, dx, dy) {
+    if (el.dataset && el.dataset.feType === 'curve') {
+      let pts = [];
+      try { pts = JSON.parse(el.dataset.curvePts || '[]'); } catch (_) {}
+      pts = pts.map(p => ({ x: p.x + dx, y: p.y + dy }));
+      el.dataset.curvePts = JSON.stringify(pts);
+      syncCurveGroup(el);
+      return;
+    }
+    if (el.dataset && el.dataset.feType === 'image') {
+      el.dataset.x = (parseFloat(el.dataset.x) || 0) + dx;
+      el.dataset.y = (parseFloat(el.dataset.y) || 0) + dy;
+      syncImageGroup(el);
+      return;
+    }
     if (el.dataset && (el.dataset.feType === 'point' || el.dataset.feType === 'text')) {
       if (el.dataset.x !== undefined) el.dataset.x = parseFloat(el.dataset.x) + dx;
       if (el.dataset.y !== undefined) el.dataset.y = parseFloat(el.dataset.y) + dy;
@@ -1291,7 +1863,74 @@
     });
     el.querySelectorAll('path').forEach(pa => {
       const d = pa.getAttribute('d') || '';
-      const nd = d.replace(/([ML])\s*([-\d.]+)[,\s]+([-\d.]+)/gi, (_, cmd, x, y) => cmd + ' ' + (+x + dx) + ' ' + (+y + dy));
+      const nd = d.replace(/([MLCQ])\s*([-\d.]+)[,\s]+([-\d.]+)/gi, (_, cmd, x, y) => cmd + ' ' + (+x + dx) + ' ' + (+y + dy));
+      pa.setAttribute('d', nd);
+    });
+  }
+
+  function rotateElement(el, cx, cy, rad) {
+    if (el.dataset && el.dataset.feType === 'curve') {
+      let pts = [];
+      try { pts = JSON.parse(el.dataset.curvePts || '[]'); } catch (_) {}
+      pts = pts.map(p => rotPt(p.x, p.y, cx, cy, rad));
+      el.dataset.curvePts = JSON.stringify(pts);
+      syncCurveGroup(el);
+      return;
+    }
+    if (el.dataset && el.dataset.feType === 'image') {
+      const ix = parseFloat(el.dataset.x) || 0;
+      const iy = parseFloat(el.dataset.y) || 0;
+      const iw = parseFloat(el.dataset.w) || 60;
+      const ih = parseFloat(el.dataset.h) || 60;
+      const icx = ix + iw * 0.5, icy = iy + ih * 0.5;
+      const nCenter = rotPt(icx, icy, cx, cy, rad);
+      el.dataset.x = (nCenter.x - iw * 0.5).toFixed(2);
+      el.dataset.y = (nCenter.y - ih * 0.5).toFixed(2);
+      el.dataset.rot = (((parseFloat(el.dataset.rot) || 0) + (rad * 180) / Math.PI) % 360).toFixed(2);
+      syncImageGroup(el);
+      return;
+    }
+    if (el.dataset && el.dataset.feType === 'point') {
+      const p = rotPt(parseFloat(el.dataset.x) || 0, parseFloat(el.dataset.y) || 0, cx, cy, rad);
+      const dx = p.x - (parseFloat(el.dataset.x) || 0);
+      const dy = p.y - (parseFloat(el.dataset.y) || 0);
+      translateElement(el, dx, dy);
+      return;
+    }
+    if (el.dataset && el.dataset.feType === 'text') {
+      const ox = parseFloat(el.dataset.x) || 0, oy = parseFloat(el.dataset.y) || 0;
+      const np = rotPt(ox, oy, cx, cy, rad);
+      translateElement(el, np.x - ox, np.y - oy);
+      return;
+    }
+    el.querySelectorAll('line').forEach(ln => {
+      const p1 = rotPt(parseFloat(ln.getAttribute('x1')), parseFloat(ln.getAttribute('y1')), cx, cy, rad);
+      const p2 = rotPt(parseFloat(ln.getAttribute('x2')), parseFloat(ln.getAttribute('y2')), cx, cy, rad);
+      ln.setAttribute('x1', p1.x); ln.setAttribute('y1', p1.y);
+      ln.setAttribute('x2', p2.x); ln.setAttribute('y2', p2.y);
+    });
+    el.querySelectorAll('circle').forEach(ci => {
+      const p = rotPt(parseFloat(ci.getAttribute('cx')), parseFloat(ci.getAttribute('cy')), cx, cy, rad);
+      ci.setAttribute('cx', p.x); ci.setAttribute('cy', p.y);
+    });
+    el.querySelectorAll('text').forEach(tx => {
+      const p = rotPt(parseFloat(tx.getAttribute('x')), parseFloat(tx.getAttribute('y')), cx, cy, rad);
+      tx.setAttribute('x', p.x); tx.setAttribute('y', p.y);
+    });
+    el.querySelectorAll('polyline, polygon').forEach(pl => {
+      const pts = (pl.getAttribute('points') || '').trim().split(/\s+/).map(pair => {
+        const [x, y] = pair.split(',').map(Number);
+        const p = rotPt(x, y, cx, cy, rad);
+        return p.x.toFixed(2) + ',' + p.y.toFixed(2);
+      }).join(' ');
+      pl.setAttribute('points', pts);
+    });
+    el.querySelectorAll('path').forEach(pa => {
+      const d = pa.getAttribute('d') || '';
+      const nd = d.replace(/([-+]?\d*\.?\d+)[,\s]+([-+]?\d*\.?\d+)/g, (_, x, y) => {
+        const p = rotPt(parseFloat(x), parseFloat(y), cx, cy, rad);
+        return p.x.toFixed(2) + ' ' + p.y.toFixed(2);
+      });
       pa.setAttribute('d', nd);
     });
   }
@@ -1340,18 +1979,43 @@
     const addV = v => {
       if (v && !uniqueVerts.some(u => u === v || dist(u, v) < 1.5)) uniqueVerts.push(v);
     };
+    const addG = g => {
+      if (g && !uniqueGroups.includes(g)) uniqueGroups.push(g);
+    };
     items.forEach(it => {
       if (it.kind === 'vertex' && it.vRef) addV(it.vRef);
       else if (it.kind === 'seg' && it.seg) {
         addV(it.seg.a);
         addV(it.seg.b);
+      } else if (it.kind === 'curve' && it.curveEl) {
+        addG(it.curveEl);
+      } else if (it.kind === 'image' && it.imgEl) {
+        addG(it.imgEl);
       } else if (it.kind === 'text' && it.textEl && !uniqueTexts.includes(it.textEl)) {
         uniqueTexts.push(it.textEl);
-      } else if (it.kind === 'group' && it.groupEl && !uniqueGroups.includes(it.groupEl)) {
-        uniqueGroups.push(it.groupEl);
+      } else if (it.kind === 'group' && it.groupEl) {
+        addG(it.groupEl);
       }
     });
     return { uniqueVerts, uniqueTexts, uniqueGroups };
+  }
+
+  function applyRotationToSelection(box, pivot, rad) {
+    const targets = buildMultiMoveTargets(state.selectedItems);
+    targets.uniqueVerts.forEach(v => {
+      const np = rotPt(v.x, v.y, pivot.x, pivot.y, rad);
+      moveVertexRefs(v, np.x, np.y);
+    });
+    targets.uniqueTexts.forEach(tx => {
+      if (tx.tagName.toLowerCase() === 'text') {
+        const np = rotPt(parseFloat(tx.getAttribute('x')), parseFloat(tx.getAttribute('y')), pivot.x, pivot.y, rad);
+        tx.setAttribute('x', np.x);
+        tx.setAttribute('y', np.y);
+      } else {
+        rotateElement(tx, pivot.x, pivot.y, rad);
+      }
+    });
+    targets.uniqueGroups.forEach(gr => rotateElement(gr, pivot.x, pivot.y, rad));
   }
 
   function bindFigureBox(box) {
@@ -1363,6 +2027,19 @@
       if (!state.editing) return;
       const { svg } = ensureFigureSVG(box);
       const rawPt = clientToSVG(svg, e.clientX, e.clientY);
+
+      // Kết thúc vẽ nét cong nhiều đoạn bằng double-click
+      if (state.tool === 'curvem' && state.pendingPts.length >= 2) {
+        e.stopPropagation();
+        pushHistory(box);
+        createMultiCurveObj(box, state.pendingPts, false);
+        state.pendingPts = [];
+        state.selectedItems = [];
+        updateSelectionStatus();
+        clearOverlays();
+        return;
+      }
+
       const hit = hitTestPrecise(box, rawPt, false, e.target);
       if (hit.kind === 'text' && hit.textEl) {
         e.stopPropagation();
@@ -1378,29 +2055,56 @@
 
       const { svg, uiLayer } = ensureFigureSVG(box);
       const rawPt = clientToSVG(svg, e.clientX, e.clientY);
-      const allowMid = state.tool === 'point' || state.tool === 'connect' || state.tool === 'seg' || state.tool === 'vec';
+      const allowMid = ['point', 'connect', 'seg', 'vec', 'curve1', 'curvem'].includes(state.tool);
       const hit = hitTestPrecise(box, rawPt, allowMid, e.target);
       box.setPointerCapture(e.pointerId);
 
+      // 1. CHỌN / KÉO / CHỈNH ĐỈNH CONG / CO GIÃN ẢNH / XOAY NHANH
       if (state.tool === 'select') {
         const isMultiKey = e.ctrlKey || e.metaKey;
+
+        if (hit.kind === 'rotKnob') {
+          pushHistory(box);
+          const startAng = Math.atan2(rawPt.y - hit.pivot.y, rawPt.x - hit.pivot.x);
+          dragState = { mode: 'rotSelection', pivot: hit.pivot, lastAng: startAng, totalDeg: 0 };
+          return;
+        }
+        if (hit.kind === 'curveHandle') {
+          pushHistory(box);
+          dragState = { mode: 'curveHandle', curveEl: hit.curveEl, handleIdx: hit.handleIdx };
+          return;
+        }
+        if (hit.kind === 'imgCorner') {
+          pushHistory(box);
+          const g = hit.imgEl;
+          const x = parseFloat(g.dataset.x) || 0, y = parseFloat(g.dataset.y) || 0;
+          const w = parseFloat(g.dataset.w) || 60, h = parseFloat(g.dataset.h) || 60;
+          const rot = (parseFloat(g.dataset.rot) || 0) * Math.PI / 180;
+          const cx = x + w * 0.5, cy = y + h * 0.5;
+          const oppIdx = (hit.cornerIdx + 2) % 4;
+          const corners = getImageCorners(g);
+          dragState = {
+            mode: 'imgResize',
+            imgEl: g,
+            cornerIdx: hit.cornerIdx,
+            oppWorld: corners[oppIdx],
+            rot,
+            aspect: w / Math.max(1, h)
+          };
+          return;
+        }
 
         if (hit.kind !== 'free') {
           if (isMultiKey) {
             const existingIdx = state.selectedItems.findIndex(it => isSameHit(it, hit));
-            if (existingIdx >= 0) {
-              state.selectedItems.splice(existingIdx, 1);
-            } else {
-              state.selectedItems.push(hit);
-            }
+            if (existingIdx >= 0) state.selectedItems.splice(existingIdx, 1);
+            else state.selectedItems.push(hit);
             updateSelectionStatus();
             renderSelectedHighlights(box);
             return;
           } else {
             const alreadySelected = state.selectedItems.some(it => isSameHit(it, hit));
-            if (!alreadySelected) {
-              state.selectedItems = [hit];
-            }
+            if (!alreadySelected) state.selectedItems = [hit];
           }
         } else {
           if (!isMultiKey) state.selectedItems = [];
@@ -1430,6 +2134,16 @@
           dragState = { mode: 'segMove', seg: hit.seg, last: rawPt, moved: false };
           return;
         }
+        if (hit.kind === 'curve' && hit.curveEl) {
+          pushHistory(box);
+          dragState = { mode: 'curveMove', el: hit.curveEl, last: rawPt, moved: false };
+          return;
+        }
+        if (hit.kind === 'image' && hit.imgEl) {
+          pushHistory(box);
+          dragState = { mode: 'elDrag', el: hit.imgEl, last: rawPt };
+          return;
+        }
         if (hit.kind === 'text' && hit.textEl) {
           pushHistory(box);
           dragState = { mode: 'textMove', el: hit.textEl, last: rawPt };
@@ -1445,6 +2159,46 @@
         return;
       }
 
+      // 2. XOAY HÌNH BẤT KỲ
+      if (state.tool === 'rotate') {
+        if (hit.kind === 'rotPivot') {
+          dragState = { mode: 'movePivot' };
+          return;
+        }
+        if (hit.kind !== 'free' && hit.kind !== 'rotKnob') {
+          const isMultiKey = e.ctrlKey || e.metaKey;
+          if (isMultiKey) {
+            const idx = state.selectedItems.findIndex(it => isSameHit(it, hit));
+            if (idx >= 0) state.selectedItems.splice(idx, 1);
+            else state.selectedItems.push(hit);
+          } else if (!state.selectedItems.some(it => isSameHit(it, hit))) {
+            state.selectedItems = [hit];
+          }
+          state.customPivot = null;
+          updateSelectionStatus();
+          renderSelectedHighlights(box);
+        }
+
+        const boxInfo = computeSelectionBoxAndHandles(box);
+        if (boxInfo && state.selectedItems.length > 0) {
+          pushHistory(box);
+          const startAng = Math.atan2(rawPt.y - boxInfo.pivot.y, rawPt.x - boxInfo.pivot.x);
+          dragState = { mode: 'rotSelection', pivot: boxInfo.pivot, lastAng: startAng, totalDeg: 0 };
+        } else {
+          // Xoay toàn bộ hình nếu không chọn riêng đối tượng nào
+          const vb = svg.viewBox.baseVal;
+          const pivot = state.customPivot || {
+            x: (vb && vb.width ? vb.width : 400) * 0.5,
+            y: (vb && vb.height ? vb.height : 250) * 0.5
+          };
+          pushHistory(box);
+          const startAng = Math.atan2(rawPt.y - pivot.y, rawPt.x - pivot.x);
+          dragState = { mode: 'rotAll', pivot, lastAng: startAng, totalDeg: 0 };
+        }
+        return;
+      }
+
+      // 3. KÉO KHỐI LIÊN THÔNG
       if (state.tool === 'comp') {
         if (hit.kind === 'vertex' || hit.kind === 'seg') {
           state.selectedItems = [hit];
@@ -1463,6 +2217,7 @@
         return;
       }
 
+      // 4. VẼ ĐOẠN THẲNG / VẼ VECTƠ / NỐI 2 ĐIỂM
       if (state.tool === 'seg' || state.tool === 'vec' || state.tool === 'connect') {
         const isVec = state.tool === 'vec';
         const startPt = hit.kind !== 'free' ? hit.pt : rawPt;
@@ -1499,6 +2254,67 @@
         return;
       }
 
+      // 5. VẼ CONG 1 ĐOẠN (3 BƯỚC: P0 -> P2 -> ĐỈNH UỐN P1)
+      if (state.tool === 'curve1') {
+        const pt = hit.kind !== 'free' ? hit.pt : rawPt;
+        if (state.pendingPts.length === 0) {
+          state.pendingPts = [pt];
+          const prev = svgEl('path', {
+            class: 'ttn-fe-temp', d: 'M ' + pt.x + ' ' + pt.y,
+            fill: 'none', stroke: state.color, 'stroke-width': state.width, 'stroke-dasharray': '4,3'
+          });
+          uiLayer.appendChild(prev);
+          uiLayer.appendChild(svgEl('circle', { class: 'ttn-fe-temp', cx: pt.x, cy: pt.y, r: 3.5, fill: '#2563eb' }));
+          dragState = { mode: 'curve1Endpoints', start: pt, el: prev };
+        } else if (state.pendingPts.length === 1) {
+          const p0 = state.pendingPts[0];
+          if (dist(p0, pt) > 3) {
+            state.pendingPts = [p0, pt];
+            uiLayer.appendChild(svgEl('circle', { class: 'ttn-fe-temp', cx: pt.x, cy: pt.y, r: 3.5, fill: '#2563eb' }));
+          }
+        } else if (state.pendingPts.length === 2) {
+          const [p0, p2] = state.pendingPts;
+          pushHistory(box);
+          createSingleCurveObj(box, p0, pt, p2);
+          state.pendingPts = [];
+          clearOverlays();
+        }
+        return;
+      }
+
+      // 6. VẼ CONG NHIỀU ĐOẠN (MULTI-POINT SPLINE)
+      if (state.tool === 'curvem') {
+        const pt = hit.kind !== 'free' ? hit.pt : rawPt;
+        // Nếu bấm lại đúng điểm đầu khi đã có >= 3 điểm -> khép kín đường cong
+        if (state.pendingPts.length >= 3 && dist(pt, state.pendingPts[0]) <= 7 * getPxToSvgRatio(svg)) {
+          pushHistory(box);
+          createMultiCurveObj(box, state.pendingPts, true);
+          state.pendingPts = [];
+          clearOverlays();
+          return;
+        }
+        // Tránh trùng điểm vừa click ngay trước đó (khi double-click)
+        if (state.pendingPts.length > 0 && dist(pt, state.pendingPts[state.pendingPts.length - 1]) < 2.5) {
+          return;
+        }
+        state.pendingPts.push(pt);
+        clearOverlays();
+        state.pendingPts.forEach((p, idx) => {
+          uiLayer.appendChild(svgEl('circle', {
+            class: 'ttn-fe-temp', cx: p.x, cy: p.y, r: idx === 0 ? 4.2 : 3.2,
+            fill: idx === 0 ? '#059669' : '#2563eb'
+          }));
+        });
+        const prev = svgEl('path', {
+          class: 'ttn-fe-temp',
+          d: buildMultiCurvePath(state.pendingPts, false).d,
+          fill: 'none', stroke: state.color, 'stroke-width': state.width, 'stroke-dasharray': '4,3'
+        });
+        uiLayer.appendChild(prev);
+        return;
+      }
+
+      // 7. THÊM ĐIỂM
       if (state.tool === 'point') {
         const pt = hit.kind !== 'free' ? hit.pt : rawPt;
         pushHistory(box);
@@ -1508,6 +2324,7 @@
         return;
       }
 
+      // 8. CHÉP CẠNH
       if (state.tool === 'dup') {
         if (hit.kind === 'seg' && hit.seg) {
           state.selectedItems = [hit];
@@ -1524,6 +2341,7 @@
         return;
       }
 
+      // 9. GÓC VUÔNG & CUNG GÓC
       if (state.tool === 'right' || state.tool === 'angle') {
         if (!state.pendingPts.length && hit.kind === 'vertex') {
           const pair = findAngleRaysAtVertex(box, hit.pt, rawPt);
@@ -1550,6 +2368,7 @@
         return;
       }
 
+      // 10. KÝ HIỆU CẠNH
       if (state.tool === 'tick') {
         const hitTick = e.target.closest('g[data-tick-kind]');
         if (hitTick) {
@@ -1575,6 +2394,7 @@
         return;
       }
 
+      // 11. THÊM NHÃN
       if (state.tool === 'text') {
         const pt = hit.kind !== 'free' ? hit.pt : rawPt;
         if (hit.kind === 'text') {
@@ -1585,6 +2405,7 @@
         return;
       }
 
+      // 12. BÚT VẼ TAY
       if (state.tool === 'ink') {
         const pts = [rawPt];
         const path = svgEl('path', {
@@ -1597,11 +2418,28 @@
         return;
       }
 
+      // 13. XÓA ĐỐI TƯỢNG
       if (state.tool === 'eraser') {
         const hitGroup = e.target.closest('g[data-fe-type]');
         if (hitGroup) {
           pushHistory(box);
           hitGroup.remove();
+          state.selectedItems = [];
+          updateSelectionStatus();
+          clearOverlays();
+          return;
+        }
+        if (hit.kind === 'curve' && hit.curveEl) {
+          pushHistory(box);
+          hit.curveEl.remove();
+          state.selectedItems = [];
+          updateSelectionStatus();
+          clearOverlays();
+          return;
+        }
+        if (hit.kind === 'image' && hit.imgEl) {
+          pushHistory(box);
+          hit.imgEl.remove();
           state.selectedItems = [];
           updateSelectionStatus();
           clearOverlays();
@@ -1628,17 +2466,97 @@
 
     box.addEventListener('pointermove', e => {
       if (!state.editing) return;
-      const { svg } = ensureFigureSVG(box);
+      const { svg, uiLayer } = ensureFigureSVG(box);
       const rawPt = clientToSVG(svg, e.clientX, e.clientY);
 
       if (!dragState) {
-        const allowMid = state.tool === 'point' || state.tool === 'connect' || state.tool === 'seg' || state.tool === 'vec';
+        // Live preview khi đang chọn đỉnh uốn của cong 1 đoạn
+        if (state.tool === 'curve1' && state.pendingPts.length === 2) {
+          const [p0, p2] = state.pendingPts;
+          let prev = uiLayer.querySelector('path.ttn-fe-temp');
+          if (!prev) {
+            prev = svgEl('path', { class: 'ttn-fe-temp', fill: 'none', stroke: state.color, 'stroke-width': state.width, 'stroke-dasharray': '4,3' });
+            uiLayer.appendChild(prev);
+          }
+          prev.setAttribute('d', buildSingleCurvePath(p0, rawPt, p2).d);
+          return;
+        }
+        // Live preview đoạn tiếp theo của cong nhiều đoạn
+        if (state.tool === 'curvem' && state.pendingPts.length >= 1) {
+          const prev = uiLayer.querySelector('path.ttn-fe-temp');
+          if (prev) {
+            const sn = snapDrawPoint(box, rawPt, state.pendingPts[state.pendingPts.length - 1], e.shiftKey);
+            prev.setAttribute('d', buildMultiCurvePath([...state.pendingPts, sn], false).d);
+          }
+          return;
+        }
+        const allowMid = ['point', 'connect', 'seg', 'vec', 'curve1', 'curvem'].includes(state.tool);
         const hit = hitTestPrecise(box, rawPt, allowMid, e.target);
         box.style.cursor = hit.kind !== 'free' ? 'pointer' : 'crosshair';
         return;
       }
 
-      if (dragState.mode === 'vertex') {
+      if (dragState.mode === 'movePivot') {
+        state.customPivot = { x: rawPt.x, y: rawPt.y };
+        renderSelectedHighlights(box);
+      } else if (dragState.mode === 'rotSelection' || dragState.mode === 'rotAll') {
+        const curAng = Math.atan2(rawPt.y - dragState.pivot.y, rawPt.x - dragState.pivot.x);
+        let dRad = curAng - dragState.lastAng;
+        while (dRad <= -Math.PI) dRad += 2 * Math.PI;
+        while (dRad > Math.PI) dRad -= 2 * Math.PI;
+        if (e.shiftKey) {
+          const step = Math.PI / 12; // 15 độ
+          const nextTotal = Math.round(((dragState.totalDeg * Math.PI) / 180 + dRad) / step) * step;
+          dRad = nextTotal - (dragState.totalDeg * Math.PI) / 180;
+        }
+        if (Math.abs(dRad) > 1e-4) {
+          dragState.lastAng += dRad;
+          dragState.totalDeg += (dRad * 180) / Math.PI;
+          if (dragState.mode === 'rotSelection') {
+            applyRotationToSelection(box, dragState.pivot, dRad);
+          } else {
+            Array.from(svg.children).forEach(ch => {
+              if (!ch.classList.contains('ttn-fe-ui-only')) rotateElement(ch, dragState.pivot.x, dragState.pivot.y, dRad);
+            });
+          }
+          renderSelectedHighlights(box);
+          selStatus.textContent = '• Góc xoay: ' + Math.round(dragState.totalDeg) + '° (Giữ Shift để khóa bội số 15°)';
+        }
+      } else if (dragState.mode === 'curveHandle') {
+        const sn = snapDrawPoint(box, rawPt, null, e.shiftKey);
+        let pts = [];
+        try { pts = JSON.parse(dragState.curveEl.dataset.curvePts || '[]'); } catch (_) {}
+        if (pts[dragState.handleIdx]) {
+          pts[dragState.handleIdx] = { x: sn.x, y: sn.y };
+          dragState.curveEl.dataset.curvePts = JSON.stringify(pts);
+          syncCurveGroup(dragState.curveEl);
+          renderSelectedHighlights(box);
+        }
+      } else if (dragState.mode === 'imgResize') {
+        const opp = dragState.oppWorld;
+        const rot = dragState.rot;
+        const localVec = rotPt(rawPt.x, rawPt.y, opp.x, opp.y, -rot);
+        let dx = localVec.x - opp.x;
+        let dy = localVec.y - opp.y;
+        const signX = dx >= 0 ? 1 : -1;
+        const signY = dy >= 0 ? 1 : -1;
+        let nw = Math.max(16, Math.abs(dx));
+        let nh = Math.max(16, Math.abs(dy));
+        if (!e.altKey) {
+          if (nw / nh > dragState.aspect) nh = nw / dragState.aspect;
+          else nw = nh * dragState.aspect;
+        }
+        const nCornerLocal = { x: opp.x + signX * nw, y: opp.y + signY * nh };
+        const nCornerWorld = rotPt(nCornerLocal.x, nCornerLocal.y, opp.x, opp.y, rot);
+        const ncx = (opp.x + nCornerWorld.x) * 0.5;
+        const ncy = (opp.y + nCornerWorld.y) * 0.5;
+        dragState.imgEl.dataset.x = (ncx - nw * 0.5).toFixed(2);
+        dragState.imgEl.dataset.y = (ncy - nh * 0.5).toFixed(2);
+        dragState.imgEl.dataset.w = nw.toFixed(2);
+        dragState.imgEl.dataset.h = nh.toFixed(2);
+        syncImageGroup(dragState.imgEl);
+        renderSelectedHighlights(box);
+      } else if (dragState.mode === 'vertex') {
         const sn = snapDrawPoint(box, rawPt, null, e.shiftKey, dragState.vRef);
         moveVertexRefs(dragState.vRef, sn.x, sn.y);
         dragState.moved = true;
@@ -1649,6 +2567,12 @@
         dragState.last = rawPt;
         moveVertexRefs(dragState.seg.a, dragState.seg.a.x + dx, dragState.seg.a.y + dy);
         moveVertexRefs(dragState.seg.b, dragState.seg.b.x + dx, dragState.seg.b.y + dy);
+        renderSelectedHighlights(box);
+      } else if (dragState.mode === 'curveMove') {
+        const dx = rawPt.x - dragState.last.x, dy = rawPt.y - dragState.last.y;
+        if (Math.hypot(dx, dy) > 0.4) dragState.moved = true;
+        dragState.last = rawPt;
+        translateElement(dragState.el, dx, dy);
         renderSelectedHighlights(box);
       } else if (dragState.mode === 'multiMove') {
         const dx = rawPt.x - dragState.last.x, dy = rawPt.y - dragState.last.y;
@@ -1684,6 +2608,7 @@
         const dx = rawPt.x - dragState.last.x, dy = rawPt.y - dragState.last.y;
         dragState.last = rawPt;
         translateElement(dragState.el, dx, dy);
+        renderSelectedHighlights(box);
       } else if (dragState.mode === 'panAll') {
         const dx = rawPt.x - dragState.last.x, dy = rawPt.y - dragState.last.y;
         dragState.last = rawPt;
@@ -1697,6 +2622,9 @@
         if (dragState.headEl) {
           dragState.headEl.setAttribute('points', computeArrowPoints(dragState.start, sn, 'end', 10, 0.38));
         }
+      } else if (dragState.mode === 'curve1Endpoints') {
+        const sn = snapDrawPoint(box, rawPt, dragState.start, e.shiftKey);
+        dragState.el.setAttribute('d', 'M ' + dragState.start.x + ' ' + dragState.start.y + ' L ' + sn.x + ' ' + sn.y);
       } else if (dragState.mode === 'ink') {
         dragState.pts.push(rawPt);
         dragState.el.setAttribute('d', dragState.el.getAttribute('d') + ' L ' + rawPt.x.toFixed(1) + ' ' + rawPt.y.toFixed(1));
@@ -1705,13 +2633,19 @@
 
     box.addEventListener('pointerup', e => {
       if (!dragState) return;
-      const { svg, layer } = ensureFigureSVG(box);
+      const { svg, layer, uiLayer } = ensureFigureSVG(box);
       const rawPt = clientToSVG(svg, e.clientX, e.clientY);
 
       if (dragState.mode === 'segMove' && !dragState.moved && dragState.seg && dragState.seg.el) {
         const el = dragState.seg.el;
         if (el.getAttribute('stroke-dasharray')) el.removeAttribute('stroke-dasharray');
         else el.setAttribute('stroke-dasharray', '5,4');
+      } else if (dragState.mode === 'curveMove' && !dragState.moved && dragState.el) {
+        const pa = dragState.el.querySelector('path[data-fe-curve]');
+        if (pa) {
+          if (pa.getAttribute('stroke-dasharray')) pa.removeAttribute('stroke-dasharray');
+          else pa.setAttribute('stroke-dasharray', '5,4');
+        }
       } else if (dragState.mode === 'segDrag') {
         const sn = snapDrawPoint(box, rawPt, dragState.start, e.shiftKey);
         if (dist(dragState.start, sn) > 4) {
@@ -1722,6 +2656,14 @@
           updateSelectionStatus();
           clearOverlays();
         }
+      } else if (dragState.mode === 'curve1Endpoints') {
+        const sn = snapDrawPoint(box, rawPt, dragState.start, e.shiftKey);
+        if (dist(dragState.start, sn) > 4) {
+          state.pendingPts = [dragState.start, sn];
+          uiLayer.appendChild(svgEl('circle', { class: 'ttn-fe-temp', cx: sn.x, cy: sn.y, r: 3.5, fill: '#2563eb' }));
+        }
+      } else if (dragState.mode === 'rotSelection' || dragState.mode === 'rotAll') {
+        updateSelectionStatus();
       } else if (dragState.mode === 'ink') {
         const pts = dragState.pts;
         clearOverlays();
@@ -1750,6 +2692,10 @@
       if (sel.kind === 'seg' && sel.seg && sel.seg.el) {
         if (sel.seg.arrowHead && sel.seg.arrowHead.el) sel.seg.arrowHead.el.remove();
         sel.seg.el.remove();
+      } else if (sel.kind === 'curve' && sel.curveEl) {
+        sel.curveEl.remove();
+      } else if (sel.kind === 'image' && sel.imgEl) {
+        sel.imgEl.remove();
       } else if (sel.kind === 'text' && sel.textEl) {
         sel.textEl.remove();
       } else if (sel.kind === 'group' && sel.groupEl) {
@@ -1761,6 +2707,7 @@
       }
     });
     state.selectedItems = [];
+    state.customPivot = null;
     updateSelectionStatus();
     clearOverlays();
   }
@@ -1787,6 +2734,7 @@
     } else {
       state.selectedItems = [];
       state.pendingPts = [];
+      state.customPivot = null;
       updateSelectionStatus();
       clearOverlays();
     }
@@ -1818,18 +2766,32 @@
   document.addEventListener('keydown', e => {
     if (!state.editing || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoActive(); }
+    else if (e.key === 'Enter' && state.tool === 'curvem' && state.pendingPts.length >= 2) {
+      e.preventDefault();
+      const box = getActiveBox();
+      if (box) {
+        pushHistory(box);
+        createMultiCurveObj(box, state.pendingPts, false);
+        state.pendingPts = [];
+        clearOverlays();
+      }
+    }
     else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelectedItems(); }
     else if (e.key === 'Escape') {
       state.pendingPts = [];
       state.selectedItems = [];
+      state.customPivot = null;
       updateSelectionStatus();
       clearOverlays();
       setTool('select');
     }
     else if (e.key.toLowerCase() === 'v') setTool('select');
     else if (e.key.toLowerCase() === 'h') setTool('comp');
+    else if (e.key.toLowerCase() === 'o') setTool('rotate');
     else if (e.key.toLowerCase() === 's') setTool('seg');
     else if (e.key.toLowerCase() === 'w') setTool('vec');
+    else if (e.key.toLowerCase() === 'c') setTool('curve1');
+    else if (e.key.toLowerCase() === 'm') setTool('curvem');
     else if (e.key.toLowerCase() === 'n') setTool('connect');
     else if (e.key.toLowerCase() === 'p') setTool('point');
     else if (e.key.toLowerCase() === 'd') setTool('dup');
